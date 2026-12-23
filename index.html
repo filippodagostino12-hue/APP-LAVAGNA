@@ -1,0 +1,956 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Lavagna</title>
+<meta name="claude:search" content="Lavagna interattiva minimale in italiano, nello stile di una whiteboard infinita. Si creano post-it colorati, si disegna a mano libera, si collegano le idee con frecce, con zoom, tema chiaro o scuro ed esportazione PNG.">
+<style>
+:root{
+  --bg:#f7f3ea; --dot:rgba(90,74,50,.22); --text:#2b2720; --muted:#8a8274;
+  --glass:rgba(255,253,248,.66); --glass-border:rgba(255,255,255,.75);
+  --shadow:0 10px 34px rgba(70,55,30,.16),0 2px 6px rgba(70,55,30,.08);
+  --hover:rgba(60,48,28,.08); --accent:#4a6cf7;
+}
+:root[data-theme="dark"]{
+  --bg:#1e2024; --dot:rgba(255,255,255,.13); --text:#eceae6; --muted:#9a9ca3;
+  --glass:rgba(48,51,58,.66); --glass-border:rgba(255,255,255,.11);
+  --shadow:0 12px 36px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
+  --hover:rgba(255,255,255,.09); --accent:#7d97ff;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);transition:background-color .35s,color .35s}
+#board{position:fixed;inset:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+  background-image:radial-gradient(circle,var(--dot) 1.3px,transparent 1.6px);cursor:default}
+#ink{position:absolute;inset:0;width:100%;height:100%;display:block}
+#world{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0}
+
+.note{position:absolute;border-radius:6px 6px 16px 6px;color:#2e2a24;
+  box-shadow:0 1px 2px rgba(0,0,0,.10),0 10px 22px rgba(0,0,0,.13);
+  transition:box-shadow .18s,transform .18s;cursor:grab}
+.note.pop{animation:pop .28s cubic-bezier(.2,1.5,.4,1)}
+@keyframes pop{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:scale(1)}}
+.note.selected{outline:2px solid var(--accent);outline-offset:3px}
+.note.dragging{cursor:grabbing;transform:scale(1.025) rotate(-.6deg);box-shadow:0 3px 6px rgba(0,0,0,.12),0 22px 40px rgba(0,0,0,.22)}
+.note textarea{position:absolute;left:0;top:28px;width:100%;height:calc(100% - 40px);padding:0 16px;border:0;outline:0;resize:none;
+  background:transparent;color:inherit;font:16px/22px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;pointer-events:none;overflow:hidden}
+.note textarea::placeholder{color:rgba(46,42,36,.38)}
+.note.editing{cursor:text}
+.note.editing textarea{pointer-events:auto;user-select:text;-webkit-user-select:text;touch-action:pan-y;overflow:auto}
+.note .del,.note .rs{position:absolute;opacity:0;pointer-events:none;transition:opacity .15s}
+.note .del{top:-11px;right:-11px;width:28px;height:28px;border-radius:50%;border:0;background:#2e2a24;color:#fff;font:18px/28px sans-serif;cursor:pointer;box-shadow:0 3px 8px rgba(0,0,0,.25)}
+.note .rs{right:-6px;bottom:-6px;width:32px;height:32px;cursor:nwse-resize}
+.note .rs::after{content:"";position:absolute;right:11px;bottom:11px;width:10px;height:10px;border-right:2.5px solid rgba(46,42,36,.45);border-bottom:2.5px solid rgba(46,42,36,.45);border-bottom-right-radius:5px}
+.note.selected .del,.note.selected .rs{opacity:1;pointer-events:auto}
+@media (hover:hover){.note:hover .del,.note:hover .rs{opacity:1;pointer-events:auto}}
+body:not([data-tool="select"]) .note{cursor:inherit}
+body:not([data-tool="select"]) .note .del,body:not([data-tool="select"]) .note .rs{opacity:0;pointer-events:none}
+
+.glass{position:fixed;background:var(--glass);border:1px solid var(--glass-border);box-shadow:var(--shadow);
+  backdrop-filter:blur(20px) saturate(170%);-webkit-backdrop-filter:blur(20px) saturate(170%);border-radius:20px;display:flex;align-items:center;gap:4px;padding:6px;z-index:10}
+.btn{display:grid;place-items:center;min-width:44px;height:44px;border:0;border-radius:14px;background:transparent;color:var(--text);cursor:pointer;font:600 13px/1 inherit;
+  transition:background-color .15s,transform .18s cubic-bezier(.2,1.6,.4,1),color .15s}
+@media (hover:hover){.btn:not(.active):hover{background:var(--hover);transform:translateY(-3px)}}
+.btn:active{transform:scale(.9)}
+.btn.active{background:var(--accent);color:#fff}
+.btn:disabled{opacity:.3;pointer-events:none}
+.btn svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sep{width:1px;height:26px;background:var(--hover);margin:0 4px;flex:none}
+#toolbar{left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%)}
+#actions{top:calc(12px + env(safe-area-inset-top));right:12px}
+#zoom{left:12px;bottom:calc(16px + env(safe-area-inset-bottom))}
+#zoomLabel{min-width:56px;font-variant-numeric:tabular-nums}
+#options{left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);transition:opacity .2s,transform .25s cubic-bezier(.2,1.4,.4,1);white-space:nowrap}
+#options.hidden{opacity:0;pointer-events:none;transform:translate(-50%,10px) scale(.95)}
+.sw{width:36px;height:36px;border-radius:50%;border:0;background:transparent;cursor:pointer;display:grid;place-items:center;flex:none;transition:transform .18s cubic-bezier(.2,1.6,.4,1)}
+.sw:hover{transform:scale(1.15)}
+.sw i{width:24px;height:24px;border-radius:50%;background:var(--c);box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.sw.active i{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--accent)}
+.sz i{display:block;border-radius:50%;background:currentColor}
+#hint{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);text-align:center;color:var(--muted);pointer-events:none;width:min(90vw,460px);line-height:1.7;transition:opacity .3s}
+#hint b{display:block;font-size:22px;color:var(--text);font-weight:600;margin-bottom:6px;opacity:.75}
+#toast{position:fixed;left:50%;top:calc(72px + env(safe-area-inset-top));transform:translate(-50%,-10px);opacity:0;pointer-events:none;transition:.25s;padding:11px 18px;font-size:14px;white-space:nowrap}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+dialog{margin:auto;border:1px solid var(--glass-border);border-radius:22px;background:var(--glass);color:var(--text);box-shadow:var(--shadow);
+  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);padding:24px;width:min(90vw,340px)}
+dialog::backdrop{background:rgba(0,0,0,.28)}
+dialog h2{font-size:18px;margin-bottom:8px}
+dialog p{font-size:14px;color:var(--muted);line-height:1.5;margin-bottom:20px}
+dialog .row{display:flex;gap:10px}
+#previewImg{display:block;max-width:100%;max-height:50vh;margin:0 auto 16px;border-radius:10px;-webkit-touch-callout:default}
+dialog .btn{flex:1;background:var(--hover)}
+dialog .danger{background:#e5484d;color:#fff}
+dialog .danger:hover{background:#d93d42}
+@media (max-width:720px){
+  .glass{gap:1px;padding:5px;border-radius:18px}
+  .btn{min-width:40px;height:40px}
+  #zoom{bottom:auto;top:calc(68px + env(safe-area-inset-top))}
+  #options{bottom:calc(76px + env(safe-area-inset-bottom));max-width:calc(100vw - 16px);overflow-x:auto}
+  .sw{width:30px;height:36px}
+  .sw i{width:22px;height:22px}
+  #toast{top:calc(122px + env(safe-area-inset-top))}
+}
+</style>
+</head>
+<body data-tool="select">
+
+<main id="board" aria-label="Lavagna">
+  <canvas id="ink"></canvas>
+  <div id="world"></div>
+</main>
+
+<div id="hint"><b>La tua lavagna è vuota</b>Doppio clic (o doppio tocco) per creare un post-it,<br>oppure scegli uno strumento qui sotto.</div>
+
+<nav id="actions" class="glass" aria-label="Azioni">
+  <button class="btn" id="undo" title="Annulla (Ctrl/⌘+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg></button>
+  <button class="btn" id="redo" title="Ripeti (Ctrl/⌘+Maiusc+Z)"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h4"/></svg></button>
+  <span class="sep"></span>
+  <button class="btn" id="theme" title="Chiaro / Scuro"></button>
+  <button class="btn" id="export" title="Esporta immagine PNG" aria-label="Esporta immagine PNG"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></button>
+  <button class="btn" id="clear" title="Pulisci tutto" aria-label="Pulisci tutto"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>
+</nav>
+
+<div id="options" class="glass hidden"></div>
+
+<nav id="toolbar" class="glass" aria-label="Strumenti">
+  <button class="btn active" data-tool="select" title="Seleziona e sposta (V)"><svg viewBox="0 0 24 24"><path d="m5 3 14 8-6 1.5L10 19z"/></svg></button>
+  <button class="btn" data-tool="hand" title="Panoramica (H)"><svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12m0-7.5a1.5 1.5 0 0 1 3 0V12m0-6a1.5 1.5 0 0 1 3 0v9a6 6 0 0 1-6 6h-1c-2 0-3.3-.8-4.4-2.4L3 14.5c-.8-1.4 1-2.8 2.2-1.6L8 15.5"/></svg></button>
+  <span class="sep"></span>
+  <button class="btn" data-tool="note" title="Nuovo post-it (N)"><svg viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v9l-6 6H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M20 14h-6v6M12 7v6M9 10h6"/></svg></button>
+  <button class="btn" data-tool="pen" title="Penna (P)"><svg viewBox="0 0 24 24"><path d="m4 20 1-4L16 5a2.1 2.1 0 0 1 3 3L8 19zM14 7l3 3"/></svg></button>
+  <button class="btn" data-tool="eraser" title="Gomma (E)"><svg viewBox="0 0 24 24"><path d="m4 15 9-10a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-7 8H9l-5-4a1 1 0 0 1 0-1zM9 10l7 7M13 20h7"/></svg></button>
+  <button class="btn" data-tool="arrow" title="Frecce e linee (A)"><svg viewBox="0 0 24 24"><path d="M5 19 19 5M10 5h9v9"/></svg></button>
+</nav>
+
+<div id="zoom" class="glass">
+  <button class="btn" id="zoomOut" title="Riduci">−</button>
+  <button class="btn" id="zoomLabel" title="Torna al 100%">100%</button>
+  <button class="btn" id="zoomIn" title="Ingrandisci">+</button>
+  <button class="btn" id="fit" title="Mostra tutto" aria-label="Mostra tutto"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+</div>
+
+<div id="toast" class="glass" role="status"></div>
+
+<dialog id="confirm">
+  <h2>Pulire tutta la lavagna?</h2>
+  <p>Post-it, disegni e frecce verranno eliminati. Finché non chiudi la pagina puoi recuperarli con “Annulla”.</p>
+  <div class="row">
+    <button class="btn" id="cancelClear">Annulla</button>
+    <button class="btn danger" id="okClear">Pulisci</button>
+  </div>
+</dialog>
+
+<dialog id="preview">
+  <h2>La tua immagine</h2>
+  <p>Tieni premuto sull’immagine (o clic destro) e scegli “Salva immagine”.</p>
+  <img id="previewImg" alt="Immagine della lavagna">
+  <form method="dialog" class="row"><button class="btn">Chiudi</button></form>
+</dialog>
+
+<script>
+(() => {
+'use strict';
+
+const KEY = 'lavagna.v1';
+const NOTE_COLORS = ['#ffe58f', '#ffc6d9', '#bfe0ff', '#cbdcbc', '#ddcdf6']; // giallo, rosa, azzurro, salvia, lilla
+const NOTE_NAMES = ['Giallo', 'Rosa', 'Azzurro', 'Verde salvia', 'Lilla'];
+const INK = {
+  light: ['#2b2720', '#e5484d', '#2f6fed', '#2f9e6b'],
+  dark:  ['#f1efea', '#ff7a7f', '#6ea8ff', '#5ed3a0']
+};
+const INK_NAMES = ['Inchiostro', 'Rosso', 'Blu', 'Verde'];
+const SIZES = [2.5, 5, 10];
+const MIN_Z = 0.15, MAX_Z = 4;
+
+const $ = s => document.querySelector(s);
+const board = $('#board'), world = $('#world'), canvas = $('#ink'), ctx = canvas.getContext('2d');
+const optionsEl = $('#options'), dialog = $('#confirm');
+
+let data = { notes: [], strokes: [], arrows: [] };
+let view = { x: 0, y: 0, z: 1 };
+let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+let prefs = { color: 0, size: 1, note: 0, head: true };
+let tool = 'select';
+let selected = null;           // { type:'note'|'arrow', id }
+let editing = null;            // id del post-it in modifica
+let gesture = null;
+let spaceDown = false;
+let lastTap = { time: 0 };
+let eraserPos = null;
+const pointers = new Map();
+const els = new Map();
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const round = v => Math.round(v * 10) / 10;
+const toWorld = (x, y) => ({ x: (x - view.x) / view.z, y: (y - view.y) / view.z });
+const noteById = id => data.notes.find(n => n.id === id);
+
+/* ---------- salvataggio ---------- */
+let saveTimer, storageWarned = false;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 250);
+}
+function saveNow() {
+  clearTimeout(saveTimer);
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ data, view, theme, prefs }));
+    storageWarned = false;
+  } catch (e) {
+    if (!storageWarned) toast('Salvataggio non riuscito: memoria del browser piena o bloccata');
+    storageWarned = true;
+  }
+}
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (!s) return false;
+    data = Object.assign(data, s.data);
+    view = Object.assign(view, s.view);
+    prefs = Object.assign(prefs, s.prefs);
+    theme = s.theme || theme;
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ---------- cronologia ---------- */
+let history = [], hIndex = 0;
+function commit() {
+  const snap = JSON.stringify(data);
+  if (snap !== history[hIndex]) {
+    history = history.slice(Math.max(0, hIndex - 59), hIndex + 1);
+    history.push(snap);
+    hIndex = history.length - 1;
+  }
+  updateUI();
+  save();
+}
+function travel(step) {
+  stopEditing();
+  const i = hIndex + step;
+  if (i < 0 || i >= history.length) return;
+  hIndex = i;
+  data = JSON.parse(history[i]);
+  selected = null;
+  renderNotes();
+  updateUI();
+  draw();
+  save();
+}
+
+/* ---------- geometria delle frecce ---------- */
+function anchor(p) {
+  const n = p.n && noteById(p.n);
+  return n ? { x: n.x + n.w / 2, y: n.y + n.h / 2, note: n } : p;
+}
+function toEdge(from, to) {
+  const n = from.note;
+  if (!n) return from;
+  const dx = to.x - from.x, dy = to.y - from.y;
+  if (!dx && !dy) return from;
+  const t = Math.min((n.w / 2 + 8) / Math.abs(dx || 1e-9), (n.h / 2 + 8) / Math.abs(dy || 1e-9), 1);
+  return { x: from.x + dx * t, y: from.y + dy * t };
+}
+function ends(a) {
+  const p = anchor(a.a), q = anchor(a.b);
+  return [toEdge(p, q), toEdge(q, p)];
+}
+function segDist(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
+}
+function arrowAt(p, radius) {
+  for (let i = data.arrows.length - 1; i >= 0; i--) {
+    const [a, b] = ends(data.arrows[i]);
+    if (segDist(p, a, b) <= radius + SIZES[data.arrows[i].w] / 2) return data.arrows[i];
+  }
+  return null;
+}
+function noteAt(p) {
+  return data.notes.filter(n => p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h)
+    .sort((a, b) => b.z - a.z)[0];
+}
+
+/* ---------- disegno ---------- */
+function paintStroke(c, s, colors) {
+  const p = s.p;
+  c.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
+  c.strokeStyle = c.fillStyle = s.erase ? '#000' : colors[s.c];
+  c.lineWidth = s.w;
+  c.lineCap = c.lineJoin = 'round';
+  c.beginPath();
+  if (p.length === 2) {
+    c.arc(p[0], p[1], s.w / 2, 0, Math.PI * 2);
+    c.fill();
+    return;
+  }
+  c.moveTo(p[0], p[1]);
+  for (let i = 2; i < p.length - 2; i += 2) {
+    c.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 2]) / 2, (p[i + 1] + p[i + 3]) / 2);
+  }
+  c.lineTo(p[p.length - 2], p[p.length - 1]);
+  c.stroke();
+}
+function paintArrow(c, arrow, colors, highlight) {
+  const [a, b] = ends(arrow);
+  const w = SIZES[arrow.w];
+  c.globalCompositeOperation = 'source-over';
+  c.lineCap = c.lineJoin = 'round';
+  const path = () => {
+    c.beginPath();
+    c.moveTo(a.x, a.y);
+    c.lineTo(b.x, b.y);
+    if (arrow.head) {
+      const ang = Math.atan2(b.y - a.y, b.x - a.x), len = 11 + w * 2;
+      c.moveTo(b.x - len * Math.cos(ang - .48), b.y - len * Math.sin(ang - .48));
+      c.lineTo(b.x, b.y);
+      c.lineTo(b.x - len * Math.cos(ang + .48), b.y - len * Math.sin(ang + .48));
+    }
+  };
+  if (highlight) {
+    c.strokeStyle = 'rgba(100,130,255,.38)';
+    c.lineWidth = w + 10;
+    path(); c.stroke();
+  }
+  c.strokeStyle = colors[arrow.c];
+  c.lineWidth = w;
+  path(); c.stroke();
+}
+let frame = 0;
+function draw() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
+    const colors = INK[theme];
+    data.strokes.forEach(s => paintStroke(ctx, s, colors));
+    if (gesture && gesture.type === 'draw') paintStroke(ctx, gesture.stroke, colors);
+    data.arrows.forEach(a => paintArrow(ctx, a, colors, selected && selected.id === a.id));
+    if (gesture && gesture.type === 'arrow') paintArrow(ctx, gesture.arrow, colors);
+    ctx.globalCompositeOperation = 'source-over';
+    if (eraserPos && tool === 'eraser') {
+      ctx.beginPath();
+      ctx.arc(eraserPos.x, eraserPos.y, eraserWidth() / 2, 0, Math.PI * 2);
+      ctx.strokeStyle = theme === 'dark' ? 'rgba(255,255,255,.6)' : 'rgba(0,0,0,.45)';
+      ctx.lineWidth = 1.2 / view.z;
+      ctx.stroke();
+    }
+  });
+}
+const eraserWidth = () => [16, 32, 64][prefs.size] / view.z;
+
+function applyView() {
+  world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
+  let step = 26 * view.z;
+  while (step < 16) step *= 2;
+  board.style.backgroundSize = `${step}px ${step}px`;
+  board.style.backgroundPosition = `${view.x}px ${view.y}px`;
+  $('#zoomLabel').textContent = Math.round(view.z * 100) + '%';
+  draw();
+}
+function zoomAt(x, y, z) {
+  z = clamp(z, MIN_Z, MAX_Z);
+  const p = toWorld(x, y);
+  view = { x: x - p.x * z, y: y - p.y * z, z };
+  applyView();
+  save();
+}
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  draw();
+}
+
+/* ---------- post-it ---------- */
+function makeNoteEl(n) {
+  const el = document.createElement('div');
+  el.className = 'note';
+  el.dataset.id = n.id;
+  el.innerHTML = '<textarea readonly tabindex="-1" spellcheck="false" placeholder="Doppio clic per scrivere" aria-label="Testo del post-it"></textarea><button class="del" title="Elimina" aria-label="Elimina post-it">×</button><div class="rs" title="Ridimensiona"></div>';
+  const ta = el.querySelector('textarea');
+  ta.value = n.text;
+  ta.addEventListener('input', () => { const m = noteById(n.id); if (m) { m.text = ta.value; save(); } });
+  ta.addEventListener('blur', () => { if (editing === n.id) stopEditing(); });
+  els.set(n.id, el);
+  world.appendChild(el);
+  placeNote(n);
+  return el;
+}
+function placeNote(n) {
+  const s = els.get(n.id).style;
+  s.left = n.x + 'px'; s.top = n.y + 'px';
+  s.width = n.w + 'px'; s.height = n.h + 'px';
+  s.background = NOTE_COLORS[n.c]; s.zIndex = n.z;
+}
+function renderNotes() {
+  editing = null;
+  els.clear();
+  world.textContent = '';
+  data.notes.forEach(makeNoteEl);
+  markSelected();
+}
+const topZ = () => data.notes.reduce((m, n) => Math.max(m, n.z), 0) + 1;
+function addNote(color, at) {
+  stopEditing();
+  const offset = at ? 0 : (data.notes.length % 6) * 18 - 45;
+  const c = at || toWorld(innerWidth / 2 + offset, innerHeight / 2 - 40 + offset);
+  const n = { id: uid(), x: round(c.x - 95), y: round(c.y - 90), w: 190, h: 180, c: color, z: topZ(), text: '' };
+  data.notes.push(n);
+  makeNoteEl(n).classList.add('pop');
+  prefs.note = color;
+  setTool('select');
+  select({ type: 'note', id: n.id });
+  commit();
+}
+function startEditing(id) {
+  stopEditing();
+  const el = els.get(id), ta = el.querySelector('textarea');
+  editing = id;
+  el.classList.add('editing');
+  ta.readOnly = false;
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+function stopEditing() {
+  if (!editing) return;
+  const el = els.get(editing);
+  editing = null;
+  if (!el) return;
+  const ta = el.querySelector('textarea');
+  el.classList.remove('editing');
+  ta.readOnly = true;
+  ta.blur();
+  ta.scrollTop = 0;
+  window.scrollTo(0, 0);
+  commit();
+}
+function markSelected() {
+  els.forEach((el, id) => el.classList.toggle('selected', !!selected && selected.id === id));
+}
+function select(s) {
+  selected = s;
+  markSelected();
+  updateUI();
+  draw();
+}
+function removeArrow(id) {
+  data.arrows = data.arrows.filter(a => a.id !== id);
+}
+function removeNote(id) {
+  stopEditing();
+  // le frecce collegate restano dove si trovano
+  data.arrows.forEach(a => {
+    if (a.a.n !== id && a.b.n !== id) return;
+    const [p, q] = ends(a);
+    if (a.a.n === id) a.a = { x: round(p.x), y: round(p.y) };
+    if (a.b.n === id) a.b = { x: round(q.x), y: round(q.y) };
+  });
+  data.notes = data.notes.filter(n => n.id !== id);
+  els.get(id).remove();
+  els.delete(id);
+  if (selected && selected.id === id) selected = null;
+  commit();
+  draw();
+}
+function deleteSelection() {
+  if (!selected) return;
+  if (selected.type === 'note') return removeNote(selected.id);
+  removeArrow(selected.id);
+  selected = null;
+  commit();
+  draw();
+}
+
+/* ---------- gesti (mouse, dito, penna) ---------- */
+function cancelGesture() {
+  if (!gesture) return;
+  if (gesture.type === 'drag' || gesture.type === 'resize') {
+    els.get(gesture.note.id).classList.remove('dragging');
+    commit();
+  }
+  if (gesture.type === 'erase') {       // il secondo dito annulla la cancellatura
+    data = JSON.parse(history[hIndex]);
+  }
+  gesture = null;
+  eraserPos = null;
+  draw();
+}
+function startPinch() {
+  cancelGesture();
+  const [a, b] = [...pointers.values()];
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: view.z, anchor: toWorld(mid.x, mid.y) };
+}
+function eraseArrows(p) {
+  const hit = arrowAt(p, eraserWidth() / 2);
+  if (hit) removeArrow(hit.id);
+}
+function penStylusActive() {
+  return [...pointers.values()].some(p => p.kind === 'pen');
+}
+
+board.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch' && penStylusActive()) return;   // ignora il palmo
+  const noteEl = e.target.closest('.note');
+  // dentro un testo in modifica lascia lavorare il browser
+  if (noteEl && noteEl.dataset.id === editing && e.target.tagName === 'TEXTAREA') return;
+  e.preventDefault();
+  stopEditing();
+  if (e.isPrimary) pointers.clear();   // elimina eventuali puntatori rimasti appesi
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, kind: e.pointerType });
+  try { board.setPointerCapture(e.pointerId); } catch (_) {}
+  if (pointers.size === 2 && e.pointerType === 'touch') return startPinch();
+  if (pointers.size > 1) return;
+
+  const p = toWorld(e.clientX, e.clientY);
+  const base = { id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
+
+  if (e.button === 1 || e.button === 2 || spaceDown || tool === 'hand') {
+    gesture = { ...base, type: 'pan', vx: view.x, vy: view.y };
+    board.style.cursor = 'grabbing';
+  } else if (e.button !== 0) {
+    return;
+  } else if (tool === 'pen') {
+    gesture = { ...base, type: 'draw', stroke: { c: prefs.color, w: SIZES[prefs.size], p: [round(p.x), round(p.y)] } };
+  } else if (tool === 'eraser') {
+    eraserPos = p;
+    gesture = { ...base, type: 'erase', last: p, stroke: { erase: true, w: eraserWidth(), p: [round(p.x), round(p.y)] } };
+    data.strokes.push(gesture.stroke);
+    eraseArrows(p);
+  } else if (tool === 'arrow') {
+    const n = noteAt(p);
+    const start = { x: round(p.x), y: round(p.y), n: n && n.id };
+    gesture = { ...base, type: 'arrow', arrow: { id: uid(), a: start, b: { ...start }, c: prefs.color, w: prefs.size, head: prefs.head } };
+  } else if (noteEl) {
+    const n = noteById(noteEl.dataset.id);
+    if (e.target.closest('.del')) { gesture = { ...base, type: 'delete', note: n, target: e.target }; return; }
+    n.z = topZ();
+    placeNote(n);
+    select({ type: 'note', id: n.id });
+    const kind = e.target.closest('.rs') ? 'resize' : 'drag';
+    gesture = { ...base, type: kind, note: n, ox: n.x, oy: n.y, ow: n.w, oh: n.h };
+  } else {
+    const hit = arrowAt(p, (e.pointerType === 'touch' ? 18 : 8) / view.z);
+    if (hit) {
+      select({ type: 'arrow', id: hit.id });
+      gesture = { ...base, type: 'none' };
+    } else {
+      select(null);
+      gesture = { ...base, type: 'pan', vx: view.x, vy: view.y };
+    }
+  }
+  draw();
+});
+
+board.addEventListener('pointermove', e => {
+  if (tool === 'eraser' && e.pointerType === 'mouse') { eraserPos = toWorld(e.clientX, e.clientY); draw(); }
+  const pt = pointers.get(e.pointerId);
+  if (!pt) return;
+  pt.x = e.clientX; pt.y = e.clientY;
+  const g = gesture;
+  if (!g) return;
+
+  if (g.type === 'pinch') {
+    if (pointers.size < 2) return;
+    const [a, b] = [...pointers.values()];
+    const z = clamp(g.z * Math.hypot(a.x - b.x, a.y - b.y) / g.d, MIN_Z, MAX_Z);
+    view = { x: (a.x + b.x) / 2 - g.anchor.x * z, y: (a.y + b.y) / 2 - g.anchor.y * z, z };
+    return applyView();
+  }
+  if (e.pointerId !== g.id) return;
+
+  const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+  if (Math.hypot(dx, dy) > (e.pointerType === 'mouse' ? 3 : 8)) g.moved = true;
+  const p = toWorld(e.clientX, e.clientY);
+
+  if (g.type === 'pan') {
+    view.x = g.vx + dx; view.y = g.vy + dy;
+    applyView();
+  } else if (g.type === 'draw' || g.type === 'erase') {
+    const events = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    for (const ev of events.length ? events : [e]) {
+      const q = toWorld(ev.clientX, ev.clientY), arr = g.stroke.p;
+      if (Math.hypot(q.x - arr[arr.length - 2], q.y - arr[arr.length - 1]) * view.z < 1.2) continue;
+      arr.push(round(q.x), round(q.y));
+      if (g.type === 'erase') {
+        const steps = Math.ceil(Math.hypot(q.x - g.last.x, q.y - g.last.y) / (eraserWidth() / 3)) || 1;
+        for (let i = 1; i <= steps; i++) {
+          eraseArrows({ x: g.last.x + (q.x - g.last.x) * i / steps, y: g.last.y + (q.y - g.last.y) * i / steps });
+        }
+        g.last = q;
+      }
+    }
+    if (g.type === 'erase') eraserPos = p;
+    draw();
+  } else if (g.type === 'arrow') {
+    const n = noteAt(p);
+    g.arrow.b = { x: round(p.x), y: round(p.y), n: n && n.id !== g.arrow.a.n ? n.id : undefined };
+    draw();
+  } else if ((g.type === 'drag' || g.type === 'resize') && g.moved) {
+    if (g.type === 'drag') {
+      g.note.x = round(g.ox + dx / view.z);
+      g.note.y = round(g.oy + dy / view.z);
+      els.get(g.note.id).classList.add('dragging');
+    } else {
+      g.note.w = round(Math.max(120, g.ow + dx / view.z));
+      g.note.h = round(Math.max(90, g.oh + dy / view.z));
+    }
+    placeNote(g.note);
+    draw();
+  }
+});
+
+function release(e) {
+  if (!pointers.delete(e.pointerId)) return;
+  const g = gesture;
+  if (!g) return;
+  if (g.type === 'pinch') {
+    if (pointers.size < 2) { gesture = null; save(); }
+    return;
+  }
+  if (e.pointerId !== g.id) return;
+  gesture = null;
+  board.style.cursor = '';
+  if (e.pointerType !== 'mouse') eraserPos = null;
+
+  if (g.type === 'draw') { data.strokes.push(g.stroke); commit(); }
+  else if (g.type === 'erase') {
+    if (data.strokes.length === 1) data.strokes = [];    // lavagna già vuota
+    commit();
+  }
+  else if (g.type === 'arrow') {
+    const [a, b] = ends(g.arrow);
+    if (g.moved && Math.hypot(b.x - a.x, b.y - a.y) > 12) { data.arrows.push(g.arrow); commit(); }
+  }
+  else if (g.type === 'delete') {
+    if (e.type === 'pointerup' && !g.moved) removeNote(g.note.id);
+  }
+  else if (g.type === 'drag' || g.type === 'resize') {
+    els.get(g.note.id).classList.remove('dragging');
+    commit();
+  }
+  else if (g.type === 'pan') save();
+
+  // doppio clic / doppio tocco
+  if (e.type === 'pointerup' && tool === 'select' && !spaceDown && e.button === 0 && !g.moved && g.type !== 'delete') {
+    const key = g.note ? g.note.id : 'board';
+    const now = performance.now();
+    if (now - lastTap.time < 380 && lastTap.key === key && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
+      lastTap = { time: 0 };
+      if (g.note) startEditing(g.note.id);
+      else if (!selected) { addNote(prefs.note, toWorld(e.clientX, e.clientY)); startEditing(selected.id); }
+    } else lastTap = { time: now, key, x: e.clientX, y: e.clientY };
+  }
+  draw();
+}
+board.addEventListener('pointerup', release);
+board.addEventListener('pointercancel', release);
+board.addEventListener('pointerleave', e => { if (!gesture && e.pointerType === 'mouse') { eraserPos = null; draw(); } });
+board.addEventListener('contextmenu', e => { if (!e.target.closest('.editing')) e.preventDefault(); });
+board.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+board.addEventListener('scroll', () => { board.scrollTop = board.scrollLeft = 0; });
+board.style.overflow = 'hidden';
+
+board.addEventListener('wheel', e => {
+  if (e.target.closest('.editing') && !e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  const unit = e.deltaMode === 1 ? 33 : 1;
+  const dx = e.deltaX * unit, dy = e.deltaY * unit;
+  const pinch = e.ctrlKey || e.metaKey;
+  // trackpad: scorrimento fine o diagonale = panoramica; rotella del mouse = zoom
+  const trackpad = !pinch && e.deltaMode === 0 && (dx !== 0 || Math.abs(dy) < 40);
+  if (trackpad || e.shiftKey) {
+    view.x -= dx; view.y -= dy;
+    applyView(); save();
+  } else {
+    zoomAt(e.clientX, e.clientY, view.z * Math.exp(-clamp(dy, -60, 60) * (pinch ? .01 : .003)));
+  }
+}, { passive: false });
+// impedisce a Safari di ingrandire l'intera pagina
+['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+
+/* ---------- interfaccia ---------- */
+function setTool(t) {
+  stopEditing();
+  tool = t;
+  eraserPos = null;
+  document.body.dataset.tool = t;
+  if (t !== 'select') selected = null;
+  markSelected();
+  board.style.cursor = '';
+  updateCursor();
+  updateUI();
+  draw();
+}
+function updateCursor() {
+  document.getElementById('board').style.cursor =
+    spaceDown || tool === 'hand' ? 'grab' : tool === 'pen' || tool === 'arrow' ? 'crosshair' : tool === 'eraser' ? 'none' : '';
+}
+function swatch(color, active, label, onClick) {
+  const b = document.createElement('button');
+  b.className = 'sw' + (active ? ' active' : '');
+  b.title = label; b.setAttribute('aria-label', label);
+  b.style.setProperty('--c', color);
+  b.innerHTML = '<i></i>';
+  b.onclick = onClick;
+  return b;
+}
+function optButton(html, active, label, onClick) {
+  const b = document.createElement('button');
+  b.className = 'btn' + (active ? ' active' : '');
+  b.title = label; b.setAttribute('aria-label', label);
+  b.innerHTML = html;
+  b.onclick = onClick;
+  return b;
+}
+const sep = () => Object.assign(document.createElement('span'), { className: 'sep' });
+const TRASH = $('#clear').innerHTML;
+
+function updateOptions() {
+  const items = [];
+  const note = selected && selected.type === 'note' && noteById(selected.id);
+  const arrow = selected && selected.type === 'arrow' && data.arrows.find(a => a.id === selected.id);
+
+  if (tool === 'note' || note) {
+    NOTE_COLORS.forEach((c, i) => items.push(swatch(c, note && note.c === i, NOTE_NAMES[i], () => {
+      if (tool === 'note') return addNote(i);
+      note.c = prefs.note = i;
+      placeNote(note);
+      commit();
+    })));
+    if (note) items.push(sep(), optButton(TRASH, false, 'Elimina', deleteSelection));
+  } else if (tool === 'pen' || tool === 'arrow' || arrow) {
+    const target = arrow || null;
+    INK[theme].forEach((c, i) => items.push(swatch(c, (target ? target.c : prefs.color) === i, INK_NAMES[i], () => {
+      if (target) { target.c = i; commit(); draw(); } else { prefs.color = i; updateUI(); save(); }
+    })));
+    items.push(sep());
+    SIZES.forEach((s, i) => items.push(optButton(`<span class="sz"><i style="width:${5 + i * 5}px;height:${5 + i * 5}px"></i></span>`,
+      (target ? target.w : prefs.size) === i, ['Sottile', 'Medio', 'Spesso'][i], () => {
+        if (target) { target.w = i; commit(); draw(); } else { prefs.size = i; updateUI(); save(); }
+      })));
+    if (tool === 'arrow' || arrow) {
+      const head = target ? target.head : prefs.head;
+      items.push(sep(), optButton(head ? '→' : '—', false, head ? 'Freccia (tocca per linea)' : 'Linea (tocca per freccia)', () => {
+        if (target) { target.head = !target.head; commit(); draw(); } else { prefs.head = !prefs.head; updateUI(); save(); }
+      }));
+    }
+    if (arrow) items.push(optButton(TRASH, false, 'Elimina', deleteSelection));
+  } else if (tool === 'eraser') {
+    [0, 1, 2].forEach(i => items.push(optButton(`<span class="sz"><i style="width:${8 + i * 7}px;height:${8 + i * 7}px;opacity:.55"></i></span>`,
+      prefs.size === i, ['Gomma piccola', 'Gomma media', 'Gomma grande'][i], () => { prefs.size = i; updateUI(); save(); })));
+  }
+  optionsEl.classList.toggle('hidden', !items.length);
+  if (items.length) optionsEl.replaceChildren(...items);
+}
+function updateUI() {
+  document.querySelectorAll('[data-tool].btn').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
+  $('#undo').disabled = hIndex <= 0;
+  $('#redo').disabled = hIndex >= history.length - 1;
+  $('#hint').style.opacity = data.notes.length || data.strokes.length || data.arrows.length ? 0 : 1;
+  updateOptions();
+}
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  $('#theme').innerHTML = theme === 'dark'
+    ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>';
+  draw();
+}
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+/* ---------- limiti, "mostra tutto", export ---------- */
+function bounds() {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  const add = (x, y, pad = 0) => { x1 = Math.min(x1, x - pad); y1 = Math.min(y1, y - pad); x2 = Math.max(x2, x + pad); y2 = Math.max(y2, y + pad); };
+  data.notes.forEach(n => { add(n.x, n.y); add(n.x + n.w, n.y + n.h); });
+  data.strokes.filter(s => !s.erase).forEach(s => { for (let i = 0; i < s.p.length; i += 2) add(s.p[i], s.p[i + 1], s.w); });
+  data.arrows.forEach(a => ends(a).forEach(p => add(p.x, p.y, 24)));
+  return x1 === Infinity ? null : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+function fit() {
+  const b = bounds();
+  if (!b) view = { x: 0, y: 0, z: 1 };
+  else {
+    const z = clamp(Math.min((innerWidth - 40) / b.w, (innerHeight - 220) / b.h), MIN_Z, 1.5);
+    view = { x: innerWidth / 2 - (b.x + b.w / 2) * z, y: innerHeight / 2 - (b.y + b.h / 2) * z, z };
+  }
+  applyView(); save();
+}
+function wrap(c, text, max) {
+  const out = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (let word of para.split(' ')) {
+      const test = line ? line + ' ' + word : word;
+      if (c.measureText(test).width <= max) { line = test; continue; }
+      if (line) out.push(line);
+      line = '';
+      for (const ch of word) {                 // parole più lunghe del post-it
+        if (line && c.measureText(line + ch).width > max) { out.push(line); line = ''; }
+        line += ch;
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+function exportPNG() {
+  stopEditing();
+  const b = bounds();
+  if (!b) return toast('La lavagna è vuota: niente da esportare');
+  const pad = 48, W = b.w + pad * 2, H = b.h + pad * 2;
+  const scale = Math.min(2, 4096 / W, 4096 / H);   // limite sicuro anche su iPad
+  const make = () => Object.assign(document.createElement('canvas'), { width: Math.ceil(W * scale), height: Math.ceil(H * scale) });
+  const out = make(), c = out.getContext('2d');
+  const styles = getComputedStyle(document.documentElement);
+  c.fillStyle = styles.getPropertyValue('--bg').trim();
+  c.fillRect(0, 0, out.width, out.height);
+  c.setTransform(scale, 0, 0, scale, (pad - b.x) * scale, (pad - b.y) * scale);
+  c.fillStyle = styles.getPropertyValue('--dot').trim();
+  for (let x = Math.floor((b.x - pad) / 26) * 26; x < b.x + b.w + pad; x += 26)
+    for (let y = Math.floor((b.y - pad) / 26) * 26; y < b.y + b.h + pad; y += 26)
+      c.fillRect(x - 1, y - 1, 2, 2);
+
+  // l'inchiostro va su un livello separato, così la gomma non buca lo sfondo
+  const layer = make(), lc = layer.getContext('2d');
+  lc.setTransform(c.getTransform());
+  data.strokes.forEach(s => paintStroke(lc, s, INK[theme]));
+  data.arrows.forEach(a => paintArrow(lc, a, INK[theme]));
+  c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(layer, 0, 0); c.restore();
+
+  [...data.notes].sort((a, z) => a.z - z.z).forEach(n => {
+    const shape = () => {
+      const r = [6, 6, 16, 6], { x, y, w, h } = n;
+      c.beginPath();
+      c.moveTo(x + r[0], y);
+      c.arcTo(x + w, y, x + w, y + h, r[1]);
+      c.arcTo(x + w, y + h, x, y + h, r[2]);
+      c.arcTo(x, y + h, x, y, r[3]);
+      c.arcTo(x, y, x + w, y, r[0]);
+      c.closePath();
+    };
+    c.save();
+    shape();
+    c.shadowColor = 'rgba(0,0,0,.18)';
+    c.shadowBlur = 20 * scale;
+    c.shadowOffsetY = 8 * scale;
+    c.fillStyle = NOTE_COLORS[n.c];
+    c.fill();
+    c.shadowColor = 'transparent';
+    c.beginPath(); c.rect(n.x, n.y + 28, n.w, n.h - 40); c.clip();
+    c.fillStyle = '#2e2a24';
+    c.font = '16px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    c.textBaseline = 'middle';
+    wrap(c, n.text, n.w - 32).forEach((line, i) => c.fillText(line, n.x + 16, n.y + 39 + i * 22));
+    c.restore();
+  });
+
+  out.toBlob(blob => {
+    if (!blob) return toast('Esportazione non riuscita');
+    deliver(blob, `lavagna-${new Date().toISOString().slice(0, 10)}.png`);
+  }, 'image/png');
+}
+// Nella pagina pubblicata il download diretto è bloccato: si passa dalla piattaforma,
+// e se non è disponibile si mostra l'immagine da salvare a mano.
+const downloadsReady = window.claude && window.claude.use ? window.claude.use('downloads').catch(() => null) : null;
+async function deliver(blob, filename) {
+  if (!downloadsReady) {                       // file aperto direttamente
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return toast('Immagine PNG esportata');
+  }
+  const dl = await Promise.race([downloadsReady, new Promise(r => setTimeout(r, 2000, null))]);
+  if (dl) {
+    try {
+      await dl.save({ filename, data: blob });
+      return toast('Immagine PNG esportata');
+    } catch (e) {
+      if (e && (e.code === 'declined' || e.code === 'rate_limited')) return;
+    }
+  }
+  const img = $('#previewImg');
+  if (img.src) URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(blob);
+  $('#preview').showModal();
+}
+
+/* ---------- eventi dei pulsanti e tastiera ---------- */
+document.querySelectorAll('[data-tool].btn').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+$('#undo').onclick = () => travel(-1);
+$('#redo').onclick = () => travel(1);
+$('#theme').onclick = () => { theme = theme === 'dark' ? 'light' : 'dark'; applyTheme(); updateUI(); save(); };
+$('#export').onclick = exportPNG;
+$('#clear').onclick = () => { stopEditing(); dialog.showModal(); $('#cancelClear').focus(); };
+$('#cancelClear').onclick = () => dialog.close();
+$('#okClear').onclick = () => {
+  dialog.close();
+  data = { notes: [], strokes: [], arrows: [] };
+  selected = null;
+  renderNotes();
+  commit();
+  view = { x: 0, y: 0, z: 1 };
+  applyView();
+  saveNow();
+};
+$('#zoomIn').onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, view.z * 1.25);
+$('#zoomOut').onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, view.z / 1.25);
+$('#zoomLabel').onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, 1);
+$('#fit').onclick = fit;
+// evita che Spazio "riprema" l'ultimo pulsante cliccato
+document.addEventListener('click', e => { const b = e.target.closest('button'); if (b && e.detail && !dialog.open) b.blur(); });
+
+addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;
+  if (editing) { if (e.key === 'Escape') stopEditing(); return; }
+  const k = e.key.toLowerCase();
+  if (e.code === 'Space') { e.preventDefault(); spaceDown = true; updateCursor(); return; }
+  if (e.ctrlKey || e.metaKey) {
+    if (k === 'z') { e.preventDefault(); travel(e.shiftKey ? 1 : -1); }
+    if (k === 'y') { e.preventDefault(); travel(1); }
+    return;
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); }
+  else if (e.key === 'Escape') { setTool('select'); select(null); }
+  else if (e.key === 'Enter' && selected && selected.type === 'note') { e.preventDefault(); startEditing(selected.id); }
+  else ({ v: 'select', h: 'hand', n: 'note', p: 'pen', e: 'eraser', a: 'arrow' })[k] && setTool({ v: 'select', h: 'hand', n: 'note', p: 'pen', e: 'eraser', a: 'arrow' }[k]);
+});
+addEventListener('keyup', e => { if (e.code === 'Space') { spaceDown = false; updateCursor(); } });
+addEventListener('blur', () => { spaceDown = false; updateCursor(); });
+addEventListener('resize', resize);
+addEventListener('pagehide', saveNow);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+
+/* ---------- avvio ---------- */
+load();
+history = [JSON.stringify(data)];
+applyTheme();
+resize();
+renderNotes();
+applyView();
+updateUI();
+})();
+</script>
+</body>
+</html>
